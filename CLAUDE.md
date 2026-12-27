@@ -18,23 +18,16 @@ Personal photography site for Stephen W. Smith (the user's dad). Plain static HT
 - `scripts/organize-for-dropbox.mjs` — one-time helper used during initial migration
 - `reference/` — bio, LinkedIn, design references, career timeline source
 - `.github/workflows/deploy.yml` — GitHub Pages deploy on push to main
+- `.github/workflows/preview.yml` — a preview link on each pull request that changes the site
 - `.github/workflows/sync-photos.yml` — 15-min cron: Dropbox → repo → Pages deploy
 
 ## Deployment
 
-Two hosts run in parallel:
+- **The real site (GitHub Pages):** `stephenwadesmith.com` — deploys `main` via `.github/workflows/deploy.yml`. This is also the address for "the latest version": it always shows `main`.
+- **Previews:** every pull request that changes `site/` gets a link that opens without signing in, via `.github/workflows/preview.yml`. No key and no account here: GitHub vouches for the run, and the gate in `whale/after-hours-pilot` publishes the preview. Dependabot and the Dropbox photo sync don't make previews.
+- **On its way out (Vercel):** `stephen-kappa.vercel.app` shows the same `main`. `vercel.json` and `.vercelignore` go when Vercel is switched off.
 
-- **Production (GitHub Pages):** `stephenwadesmith.com` — deploys `main` via `.github/workflows/deploy.yml`.
-- **Previews (Vercel):** `stephen-kappa.vercel.app` follows latest `main`; every branch push gets a unique `stephen-git-<branch>-<team>.vercel.app` URL. Project is connected to the `whale/swsmith` GitHub repo; config lives in `vercel.json` (no build, serves from `site/`) and `.vercelignore` (excludes `/photos/`, `/reference/`, `/scripts/node_modules`, etc.).
-
-**`.vercelignore` gotcha:** patterns must be anchored with a leading `/` (e.g. `/photos/`, not `photos/`), otherwise they also match `site/photos/` and Vercel ships an empty gallery. Same for `*.md` (use `/*.md`).
-
-**Showing Stephen a branch:**
-```
-git checkout -b stephen-preview
-git push -u origin stephen-preview
-```
-Vercel auto-deploys; grab the preview URL from the commit check or the Vercel dashboard and send it to him. The branch URL stays stable until you push more to it.
+**Showing Stephen a branch:** open a draft pull request from a branch called `stephen-preview` and send him the preview link that appears on it. The link stays the same for that branch, also when you push more to it or use the branch again later.
 
 ## Project-Specific Instructions
 
