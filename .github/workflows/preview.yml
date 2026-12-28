@@ -1,0 +1,81 @@
+# Builds every pull request and puts it on a preview link that opens on a phone
+# without signing in. It never publishes the real site: going live is always Whale's yes.
+#
+# No key, and nothing to connect in a browser. GitHub vouches for this run, and the
+# preview gate (gate/README.md in whale/after-hours-pilot) publishes it.
+# In another project, change only the lines marked "this project".
+name: Preview
+
+on:
+  pull_request:
+    paths: ["site/**", ".github/workflows/preview.yml"] # this project: only when the site changes
+
+permissions:
+  contents: read
+  deployments: write
+  id-token: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  OUT: site # this project: the site itself, no build
+
+jobs:
+  preview:
+    # This project is public: a stranger's copy and automatic updates get no preview. New photos
+    # from Dropbox go straight to main, without a pull request, so they make none either.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Put it on a preview link
+        id: preview
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          CLOUDFLARE_ACCOUNT_ID: 24387103e95fc7d07b19f659c2ac3981
+          CLOUDFLARE_API_BASE_URL: https://whale-previews.pages.dev
+          WRANGLER_SEND_METRICS: "false"
+          WRANGLER_HIDE_BANNER: "true"
+        run: |
+          set -euo pipefail
+          if ! curl -fsS --max-time 20 --retry 3 "$CLOUDFLARE_API_BASE_URL/" | grep -q "gate is open"; then
+            echo "::error title=Preview::The page builds, but the preview gate doesn't answer. It's in whale/after-hours-pilot, workflow \"Preview gate\"."
+            exit 1
+          fi
+          # GitHub's signed ID for this run. It lasts minutes and only fits this project and branch.
+          CLOUDFLARE_API_TOKEN="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=whale-previews" | jq -er .value)"
+          echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+          export CLOUDFLARE_API_TOKEN
+          # From an empty place, so the project's own Cloudflare settings can't get mixed in.
+          mkdir "$RUNNER_TEMP/preview" && cp -R "$OUT" "$RUNNER_TEMP/preview/site" && cd "$RUNNER_TEMP/preview"
+          project="${GITHUB_REPOSITORY#*/}"
+          npx --yes wrangler@4.177.0 pages deploy site --project-name "${project,,}" --branch "$HEAD_REF" 2>&1 | tee deploy.log
+          # The last address stays the same for the branch; the other is only this version.
+          url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.pages\.dev' deploy.log | tail -n 1)"
+          # A project's very first link can take a few minutes to open.
+          curl -fsS --retry 60 --retry-all-errors --retry-delay 5 --retry-max-time 300 -o /dev/null "$url/"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the link on the pull request
+        if: steps.preview.outputs.url
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+        run: |
+          id="$(jq -n --arg ref "$HEAD_SHA" \
+            '{ref: $ref, environment: "preview", auto_merge: false, required_contexts: [], transient_environment: true, production_environment: false}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" \
+            -f state=success \
+            -f environment=preview \
+            -f environment_url="$PREVIEW_URL" \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -f description="Preview ready" --silent
